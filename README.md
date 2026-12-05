@@ -2,7 +2,7 @@
 
 A local retrieval-augmented generation (RAG) prototype for English questions about selected EU provisions relevant to warehouse automated guided vehicles (AGVs) and autonomous mobile robots (AMRs). The Streamlit interface displays source excerpts or rule-based comparisons alongside citations. The source panel shows the archived provision, its version, and a link to the official publication.
 
-Read the [semester project report](report/semester-project-report.md) for the design, evaluation, and appendices.
+The semester project report covers the design, evaluation, and appendices. Read it in [Markdown](report/semester-project-report.md) or download the [Word document](report/semester-project-report.docx) or [PDF](report/semester-project-report.pdf).
 
 The prototype supports regulatory research and demonstration. Its corpus and applicability checks cover selected scenarios. Review the cited provision and the product facts before using a result to make a compliance decision.
 
