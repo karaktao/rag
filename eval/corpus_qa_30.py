@@ -1,4 +1,4 @@
-"""Submit the 30 corpus QA cases through the Streamlit search form."""
+"""Submit the exploratory questions through the Streamlit search form."""
 
 import argparse
 import json
@@ -16,11 +16,19 @@ from rag_app.prompts import PROMPT_VERSION
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True, help="A new JSONL output file.")
+    parser.add_argument("--english-only", action="store_true", help="Run only English questions. All cases supplied here are English.")
+    parser.add_argument("--question", action="append", help="Case ID. Repeat to select more than one.")
+    parser.add_argument("--model", default="qwen3:4b")
     args = parser.parse_args()
-    os.environ.update(CORPUS_PROFILE="extended", LLM_BACKEND="ollama", LLM_MODEL="qwen3:4b", TOP_K="5")
+    os.environ.update(CORPUS_PROFILE="extended", LLM_BACKEND="ollama", LLM_MODEL=args.model, TOP_K="5")
     settings = Settings.from_env()
     dataset = ROOT / "eval" / "corpus-qa-30.jsonl"
     cases = [json.loads(line) for line in dataset.read_text(encoding="utf-8-sig").splitlines()]
+    if args.question:
+        by_id = {case["id"]: case for case in cases}
+        cases = [by_id[case_id] for case_id in args.question]
+    if args.english_only:
+        cases = [case for case in cases if case["group"] != "zh"]
     clauses = {clause.key: clause for clause in load_corpus(settings.profile)}
     app = AppTest.from_file(str(ROOT / "app.py"), default_timeout=270).run()
     with args.output.open("x", encoding="utf-8") as output:

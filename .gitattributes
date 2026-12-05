@@ -1,0 +1,4 @@
+corpus/sources/*.xhtml -text whitespace=cr-at-eol
+corpus/*.jsonl text eol=lf
+report/evidence/*.jsonl -text whitespace=cr-at-eol
+report/evidence/*.json -text whitespace=cr-at-eol

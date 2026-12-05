@@ -43,7 +43,7 @@ def test_multi_act_question_keeps_same_numbered_clauses_in_their_own_act():
     hits = select_evidence(retriever.retrieve(
         "What does 2006/42/EC Annex I 1.5.1 require, and what is in 2014/35/EU Article 1?"
     ))
-    assert {(hit.clause.act_id, hit.clause.clause_id) for hit in hits} == {
+    assert {(hit.clause.act_id, hit.clause.clause_id) for hit in hits[:3]} == {
         ("2006/42/EC", "Annex I 1.5.1"), ("2014/35/EU", "Article 1"), ("2014/35/EU", "Annex II"),
     }
 
@@ -82,6 +82,7 @@ def test_missing_law_does_not_call_model():
     result = AnswerService(settings, provider).answer("What does Regulation (EU) 2023/1230 say?")
     assert result.draft.status == "insufficient_evidence"
     assert "2023/1230" in result.draft.missing_information[0]
+    assert "https://eur-lex.europa.eu/eli/reg/2023/1230/en" in result.draft.missing_information[0]
     assert result.evidence == []
     assert provider.calls == 0
 
@@ -91,9 +92,6 @@ def test_missing_law_does_not_call_model():
     ("Please introduce yourself.", "I help you find"),
     ("Hi, how do I use this?", "I help you find"),
     ("Thank you!", "You're welcome"),
-    ("你好！", "你好！"),
-    ("您好，请介绍一下你自己。", "我可以帮你查找"),
-    ("谢谢", "不客气"),
 ])
 def test_basic_guidance_bypasses_regulatory_retrieval(question, expected, monkeypatch):
     settings = Settings("extended", "ollama", "qwen3:4b", 5)
@@ -178,6 +176,51 @@ def test_voltage_range_is_not_treated_as_its_upper_endpoint():
     assert provider.calls == 0
 
 
+@pytest.mark.parametrize("rating", ["input rated 230 V AC and output rated 48 V DC", "230 VAC input and 48 VDC output"])
+def test_input_and_output_are_compared_separately(rating):
+    provider = FakeProvider(model_response())
+    service = AnswerService(Settings("extended", "ollama", "qwen3:4b", 5), provider)
+    answer = service.answer(
+        f"My separately marketed charger has {rating}. Is it outside Directive 2014/35/EU based on the output?"
+    )
+    assert answer.draft.status == "needs_product_info"
+    text = " ".join(claim.text for claim in answer.draft.claims)
+    assert "input rating of 230 V AC is within" in text
+    assert "output rating of 48 V DC is outside" in text
+    assert "output rating alone does not establish" in text
+    assert "Annex II exclusion" in answer.draft.missing_information[0]
+    assert provider.calls == 0
+
+
+def test_output_only_does_not_determine_charger_scope():
+    service = AnswerService(Settings("extended", "ollama", "qwen3:4b", 5), FakeProvider(model_response()))
+    answer = service.answer("Is this charger outside 2014/35/EU because its output is 24 V DC?")
+    assert answer.draft.status == "needs_product_info"
+    assert "output rating of 24 V DC is outside" in answer.draft.claims[0].text
+    assert "input voltage" in answer.draft.missing_information[0]
+
+
+@pytest.mark.parametrize(("description", "expected"), [
+    ("intended for explosive atmospheres", "answered"),
+    ("not designed for an explosive atmosphere", "needs_product_info"),
+    ("that might be intended for an explosive atmosphere", "needs_product_info"),
+])
+def test_lvd_exclusion_requires_a_stated_use_and_annex_ii(description, expected):
+    provider = FakeProvider(model_response())
+    service = AnswerService(Settings("extended", "ollama", "qwen3:4b", 5), provider)
+    answer = service.answer(f"Does 2014/35/EU apply to this electrical device rated 820 V DC {description}?")
+    assert answer.draft.status == expected
+    assert "820 V DC is within" in answer.draft.claims[0].text
+    cited = {item.id: item.clause.clause_id for item in answer.evidence}
+    if expected == "answered":
+        assert "That exclusion applies" in answer.draft.claims[1].text
+        assert cited[answer.draft.claims[1].evidence_ids[0]] == "Annex II"
+    else:
+        assert len(answer.draft.claims) == 1
+        assert answer.draft.missing_information
+    assert provider.calls == 0
+
+
 @pytest.mark.parametrize(("question", "expected"), [
     ("Under Article 1 of 2014/35/EU and Article 6 of 2014/30/EU, what are their respective requirements?",
      {("2014/35/EU", "Article 1"), ("2014/30/EU", "Article 6")}),
@@ -187,6 +230,8 @@ def test_voltage_range_is_not_treated_as_its_upper_endpoint():
      {("2006/42/EC", "Annex VII A")}),
     ("If someone unlocks an e-stop, may the device itself start moving again?",
      {("2006/42/EC", "Annex I 1.2.4.3")}),
+    ("In what order should a machine designer apply inherent safety, guards and warnings about remaining risks?",
+     {("2006/42/EC", "Annex I 1.1.2")}),
 ])
 def test_regression_evidence_survives_selection(question, expected):
     hits = select_evidence(get_retriever("extended", 5).retrieve(question))
@@ -216,6 +261,90 @@ def test_travelling_exception_and_automatic_stop_are_preserved():
     assert "automatically and immediately" in text
     assert "Section 1.2.4 does not apply to the travelling function" in text
     assert provider.calls == 0
+
+
+@pytest.mark.parametrize("question", [
+    "How do the emergency stop rules and travelling function requirements differ for a warehouse AMR?",
+    "Compare the emergency-stop rules with the stopping requirements for travel on a warehouse AMR.",
+    "For a warehouse AMR, what distinguishes the travel function from the general e-stop rules?",
+])
+def test_travel_and_emergency_stop_comparison_includes_safeguards_and_reset(question):
+    provider = FakeProvider(model_response())
+    service = AnswerService(Settings("extended", "ollama", "qwen3:4b", 5), provider)
+    answer = service.answer(question)
+    text = " ".join(claim.text for claim in answer.draft.claims)
+    assert answer.draft.status == "answered"
+    assert "Section 1.2.4 does not apply to the travelling function" in text
+    assert "The following exceptions apply:" in text
+    assert "must not restart the machinery but only permit restarting" in text
+    assert "back-up to other safeguarding measures" in text
+    assert provider.calls == 0
+
+
+def test_travel_and_emergency_stop_comparison_reports_missing_evidence():
+    provider = FakeProvider(model_response())
+    service = AnswerService(Settings("extended", "ollama", "qwen3:4b", 5), provider)
+    question = "How do the emergency stop rules and travelling function requirements differ for a warehouse AMR?"
+    candidates = [hit for hit in service.retrieve(question) if hit.clause.clause_id != "Annex I 1.2.4.3"]
+    answer = service.answer(question, candidates=candidates)
+    assert answer.draft.status == "insufficient_evidence"
+    assert any("Section 1.2.4 does not apply to the travelling function" in claim.text for claim in answer.draft.claims)
+    assert any("restarts the machinery" in item for item in answer.draft.missing_information)
+    assert any("other safeguards" in item for item in answer.draft.missing_information)
+    assert provider.calls == 0
+
+
+def test_fixed_installation_link_survives_small_retrieval_limit():
+    hits = get_retriever("extended", 1).retrieve("2014/30/EU Article 19(1)")
+    assert [(hit.clause.clause_id, hit.method) for hit in hits] == [
+        ("Article 19(1)", "exact"), ("Annex I 2", "related"),
+    ]
+
+
+def test_targeted_emergency_stop_addresses_restart_and_guarding():
+    provider = FakeProvider(model_response())
+    service = AnswerService(Settings("extended", "ollama", "qwen3:4b", 5), provider)
+    answer = service.answer("Will unlocking the emergency stop restart the machine, or are safeguards still required?")
+    assert answer.draft.status == "answered"
+    assert len(answer.draft.claims) == 2
+    assert "must not restart" in answer.draft.claims[0].text
+    assert "back-up to other safeguarding measures" in answer.draft.claims[1].text
+    assert provider.calls == 0
+
+
+def test_compound_question_reports_an_uncovered_part_without_dropping_the_answer():
+    class FocusProvider:
+        def __init__(self):
+            self.questions = []
+
+        def generate(self, messages, evidence_ids):
+            request = json.loads(messages[-1]["content"])
+            self.questions.append(request["question"])
+            assert request["context"] == question
+            return model_response() if len(self.questions) == 1 else '{"passage_ids":[]}'
+
+    question = "What does Article 16 of Directive 2006/42/EC require, and what is in its Article 7?"
+    provider = FocusProvider()
+    answer = AnswerService(Settings("extended", "ollama", "qwen3:4b", 5), provider).answer(question)
+    assert provider.questions == [
+        "What does Article 16 of Directive 2006/42/EC require", "what is in its Article 7?",
+    ]
+    assert answer.draft.status == "insufficient_evidence"
+    assert len(answer.draft.claims) == 1
+    assert "what is in its Article 7" in answer.draft.missing_information[0]
+
+
+def test_direct_lookup_scopes_model_input_to_its_named_provision():
+    class ScopedProvider:
+        def generate(self, messages, evidence_ids):
+            payload = json.loads(messages[-1]["content"])
+            assert {item["clause"] for item in payload["passages"]} == {"Article 7"}
+            return model_response("S1P2")
+
+    answer = AnswerService(Settings("extended", "ollama", "qwen3:4b", 5), ScopedProvider()).answer(
+        "Under 2006/42/EC Article 7(2), which essential requirements does a harmonised standard cover?"
+    )
+    assert "covered by such a harmonised standard" in answer.draft.claims[0].text
 
 
 def test_model_cannot_publish_generated_prose_with_valid_passage_id():

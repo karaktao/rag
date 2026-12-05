@@ -42,6 +42,7 @@ def requested_acts(question: str) -> set[str]:
 
 
 def normalize_reference(text: str) -> str:
+    text = re.sub(r"\b(annex\s+[ivxlcdm]+)(?:,\s*|\s+)point\s+(?=\d)", r"\1 ", text, flags=re.I)
     text = re.sub(r"\b(annex\s+[ivxlcdm]+)\s*,?\s*part\s+([a-z])\b", r"\1 \2", text, flags=re.I)
     text = re.sub(r"(?<=\d)\s+§\s*(?=\d)", " ", text)
     text = re.sub(r"(\bannex\s+[ivxlcdm]+)\s*§\s*(?=\d)", r"\1 ", text, flags=re.I)

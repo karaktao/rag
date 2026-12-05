@@ -7,8 +7,10 @@ from .references import explicit_references, normalize_reference, requested_acts
 from .schemas import Claim, Draft, Evidence
 
 MACHINERY = "2006/42/EC"
+MACHINERY_REGULATION = "2023/1230"
 LVD = "2014/35/EU"
 CHANGEOVER = date(2027, 1, 20)
+MACHINERY_REGULATION_LINK = "https://eur-lex.europa.eu/eli/reg/2023/1230/en"
 TRANSITION_LINK = "https://eur-lex.europa.eu/eli/reg/2023/1230/2026-07-27/eng/pdf#page=50"
 MONTHS = {label.lower(): number for labels in (month_name, month_abbr)
           for number, label in enumerate(labels) if number}
@@ -22,11 +24,11 @@ DATES = re.compile(
 YEAR = re.compile(r"(?<![\d/.-])(20[2-9]\d)(?![\d/.-])")
 PLACING = re.compile(
     r"\b(?:market|sold|sell|put into service|putting into service|appl(?:y|ies|icable|icability)|"
-    r"governing|governs|rely|in force|conformity|compliant)\b|投放|上市|适用|合规",
+    r"governing|governs|rely|in force|conformity|compliant)\b",
     re.I,
 )
-MACHINERY_TOPIC = re.compile(r"\b(?:machinery|amr|agv|robot)\b|机械|机器人", re.I)
-TODAY = re.compile(r"\b(?:today|currently|now|current|next month|next year)\b|今天|目前|现在", re.I)
+MACHINERY_TOPIC = re.compile(r"\b(?:machinery|amr|agv|robot)\b", re.I)
+TODAY = re.compile(r"\b(?:today|currently|now|current|next month|next year)\b", re.I)
 NUMBER = r"(?:\d{1,3}(?:[ ,\u00a0]\d{3})+|\d+)(?:[.,]\d+)?"
 VOLTAGE = re.compile(
     rf"(?<![\d.,])(?P<value>{NUMBER})\s*(?P<unit>k?v(?:olts?)?)\s*"
@@ -35,14 +37,27 @@ VOLTAGE = re.compile(
     re.I,
 )
 VOLTAGE_RANGE = re.compile(rf"{NUMBER}\s*(?:to|[–—-])\s*{NUMBER}\s*k?v\b", re.I)
-VOLTAGE_SCOPE = re.compile(r"\b(?:cover\w*|scope|appl(?:y|ies|icable))\b|范围|适用", re.I)
+VOLTAGE_SCOPE = re.compile(
+    r"\b(?:cover\w*|scope|appl(?:y|ies|icable)|outside|fall(?:s)? under|subject to)\b", re.I
+)
 VOLTAGE_LIMITS = re.compile(
     r"between\s+(\d+)\s+and\s+(\d[\d\s]*)\s+V for alternating current\s+and\s+"
     r"between\s+(\d+)\s+and\s+(\d[\d\s]*)\s+V for direct current",
     re.I,
 )
-PRODUCT = re.compile(r"\b(?:charger|battery|adapter|power supply|this equipment|this device)\b|充电器|设备", re.I)
-UNKNOWN = re.compile(r"\b(?:unknown|unspecified|not (?:yet )?(?:known|given|provided|specified|available))\b|未知|不明", re.I)
+PRODUCT = re.compile(r"\b(?:charger|battery|adapter|power supply|this equipment|this device)\b", re.I)
+UNKNOWN = re.compile(r"\b(?:unknown|unspecified|not (?:yet )?(?:known|given|provided|specified|available))\b", re.I)
+RATING_ROLE = re.compile(
+    r"\b(?P<role>input|output)\b(?:\s+(?:voltage|rating|of|is|rated))*\s*[:=]?\s*$", re.I
+)
+RATING_ROLE_AFTER = re.compile(r"\s+(?P<role>input|output)\b", re.I)
+EXPLOSIVE_USE = re.compile(
+    r"\b(?:for use in|designed for|intended for)\s+(?:an?\s+)?explosive atmospheres?\b", re.I
+)
+UNCERTAIN_USE = re.compile(r"\b(?:not|never|might|may|possibly|whether|uncertain|unknown|unspecified|if)\b", re.I)
+EXPLOSIVE_EXCLUSION = "Electrical equipment for use in an explosive atmosphere"
+VOLTAGE_ONLY = re.compile(r"\b(?:in|within|outside)\s+(?:the\s+)?(?:Article 1\s+)?voltage (?:scope|range)\b", re.I)
+LEGAL_APPLICABILITY = re.compile(r"\b(?:cover\w*|appl(?:y|ies|icable)|fall(?:s)? under|subject to)\b", re.I)
 
 
 def gap(message: str, *, product: bool = False) -> Draft:
@@ -89,7 +104,7 @@ def temporal_gap(question: str, acts: set[str], today: date) -> Draft | None:
         if re.search(r"\bnext month\b", question, re.I):
             dates.append(date(today.year + (today.month == 12), today.month % 12 + 1, 28))
     if not dates and today >= CHANGEOVER and re.search(
-        r"\b(?:can|may|which law|which regulation|what law|what legislation)\b|是否适用", question, re.I
+        r"\b(?:can|may|which law|which regulation|what law|what legislation)\b", question, re.I
     ):
         dates.append(today)
     if dates and max(dates) >= CHANGEOVER:
@@ -109,7 +124,10 @@ def reference_gap(question: str, clauses, today: date, *, retrieved: bool = Fals
     if missing:
         if retrieved:
             return gap(f"No evidence for {', '.join(sorted(missing))} survived retrieval.")
-        return gap(f"Requested legislation or standard outside the selected corpus: {', '.join(sorted(missing))}.")
+        message = f"Requested legislation or standard outside the selected corpus: {', '.join(sorted(missing))}."
+        if MACHINERY_REGULATION in missing:
+            message += f" Consult [Regulation (EU) 2023/1230 on EUR-Lex]({MACHINERY_REGULATION_LINK})."
+        return gap(message)
     if date_gap := temporal_gap(question, acts, today):
         return date_gap
     for reference in explicit_references(normalize_reference(question)):
@@ -148,6 +166,16 @@ def voltage_value(match: re.Match) -> tuple[Decimal, str]:
     return value, (match["kind"] or match["prefix"]).lower()
 
 
+def stated_ratings(question: str) -> list[tuple[str, Decimal, str]]:
+    ratings = []
+    for match in VOLTAGE.finditer(question):
+        role = RATING_ROLE.search(question[:match.start()]) or RATING_ROLE_AFTER.match(question[match.end():])
+        value, kind = voltage_value(match)
+        current = "AC" if kind in {"ac", "alternating current"} else "DC"
+        ratings.append((role["role"].lower() if role else "", value, current))
+    return list(dict.fromkeys(ratings))
+
+
 def voltage_decision(question: str, evidence: list[Evidence]) -> Draft | None:
     if not VOLTAGE_SCOPE.search(question):
         return None
@@ -155,33 +183,67 @@ def voltage_decision(question: str, evidence: list[Evidence]) -> Draft | None:
     if scope is None:
         return None
     acts = requested_acts(question)
-    if (acts and acts != {LVD}) or (not acts and not re.search(r"low[ -]voltage|低电压", question, re.I)):
+    if (acts and acts != {LVD}) or (not acts and not re.search(r"low[ -]voltage", question, re.I)):
         return None
     try:
-        ratings = {voltage_value(match) for match in VOLTAGE.finditer(question)}
+        ratings = stated_ratings(question)
     except InvalidOperation:
         return gap("Clarify the rated voltage and its unit.", product=True)
-    if not PRODUCT.search(question) and not ratings:
+    excluded = next((item for item in evidence if item.clause.act_id == LVD
+                     and item.clause.clause_id == "Annex II"
+                     and EXPLOSIVE_EXCLUSION in item.clause.text.splitlines()), None)
+    # A conditional, negated or uncertain intended use is not an established product fact.
+    explosive_use = excluded is not None and EXPLOSIVE_USE.search(question) and not UNCERTAIN_USE.search(question)
+    if not PRODUCT.search(question) and not ratings and not explosive_use:
         return None
-    if len(ratings) != 1 or UNKNOWN.search(question) or VOLTAGE_RANGE.search(question):
+
+    roles = {role for role, _, _ in ratings}
+    comparable = not VOLTAGE_RANGE.search(question) and (
+        len(ratings) == 1 or (len(ratings) == 2 and roles == {"input", "output"})
+    )
+    if not comparable and not explosive_use:
         return gap("Specify the relevant rated voltage and AC/DC type, and whether an Annex II exclusion applies.",
                    product=True)
-    value, kind = next(iter(ratings))
-    ac = kind in {"ac", "alternating current"}
+
     limits = VOLTAGE_LIMITS.search(scope.clause.text)
     if limits is None:
         return gap("The selected Article 1 text could not be verified for the voltage bounds.")
     ac_low, ac_high, dc_low, dc_high = (int(re.sub(r"\s", "", value)) for value in limits.groups())
-    low, high = (ac_low, ac_high) if ac else (dc_low, dc_high)
-    supplied = f"{value:f} V {'AC' if ac else 'DC'}"
-    if not low <= value <= high:
-        text = f"The stated {supplied} is outside the Article 1 voltage range of {low}–{high:,} V for that current type."
-    else:
-        text = f"The stated {supplied} is within the Article 1 voltage range of {low}–{high:,} V for that current type."
-        if not re.search(r"\bvoltage (?:scope|range)\b", question, re.I):
-            return Draft(
-                status="needs_product_info",
-                claims=[Claim(text=text, evidence_ids=[scope.id])],
-                missing_information=["Check whether the equipment falls under an Annex II exclusion."],
-            )
-    return Draft(status="answered", claims=[Claim(text=text, evidence_ids=[scope.id])], missing_information=[])
+    bounds = {"AC": (ac_low, ac_high), "DC": (dc_low, dc_high)}
+    claims = []
+    inside = set()
+    for role, value, kind in ratings if comparable else ():
+        low, high = bounds[kind]
+        within = low <= value <= high
+        if within:
+            inside.add(role)
+        qualifier = f"{role} rating of " if role else ""
+        position = "within" if within else "outside"
+        claims.append(Claim(
+            text=f"The stated {qualifier}{value:f} V {kind} is {position} the Article 1 "
+                 f"voltage range of {low}–{high:,} V {kind}.",
+            evidence_ids=[scope.id],
+        ))
+
+    if explosive_use:
+        claims.append(Claim(
+            text="Annex II excludes electrical equipment for use in an explosive atmosphere. "
+                 "That exclusion applies to the equipment as described.",
+            evidence_ids=[excluded.id],
+        ))
+        return Draft(status="answered", claims=claims, missing_information=[])
+
+    if roles == {"input", "output"} and inside == {"input"}:
+        claims.append(Claim(
+            text="The output rating alone does not establish that the equipment is outside the Directive.",
+            evidence_ids=[scope.id],
+        ))
+    voltage_only = VOLTAGE_ONLY.search(question) and not LEGAL_APPLICABILITY.search(question)
+    missing = []
+    if roles == {"output"} and not voltage_only:
+        missing.append("Provide the rated input voltage and AC/DC type, and confirm any Annex II exclusion.")
+    elif UNKNOWN.search(question):
+        missing.append("Confirm any remaining relevant ratings and whether an Annex II exclusion applies.")
+    elif inside and not voltage_only:
+        missing.append("Check whether the equipment falls under an Annex II exclusion.")
+    return Draft(status="needs_product_info" if missing else "answered", claims=claims, missing_information=missing)

@@ -24,7 +24,7 @@ def run(settings, output, retrieval_only, selected, replay):
                 continue
             start = perf_counter()
             if replay is None:
-                hits = service.retriever.retrieve(case["question"])
+                hits = service.retrieve(case["question"])
             else:
                 saved = replay[case["id"]]
                 if (

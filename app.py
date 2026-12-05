@@ -1,3 +1,4 @@
+import json
 import re
 from html import escape
 from itertools import groupby
@@ -17,14 +18,6 @@ CORPORA = {
     "extended": "Machinery, EMC & low voltage · 75",
     "machinery": "Machinery only · 61",
 }
-EXAMPLES = (
-    ("Technical file retention",
-     "Under Directive 2006/42/EC Annex VII A, for how long must the technical file be available?"),
-    ("Travel and emergency stopping",
-     "How do emergency stop and travelling requirements differ for a warehouse AMR?"),
-    ("Manufacturer duties",
-     "Under Directive 2006/42/EC Article 5(1), what must a manufacturer do before placing machinery on the market?"),
-)
 SCROLL_SCRIPT = """
 requestAnimationFrame(() => requestAnimationFrame(() => {
   const panel = document.getElementById("rag-source-heading");
@@ -44,6 +37,18 @@ requestAnimationFrame(() => requestAnimationFrame(() => {
 def queue_example(question: str):
     st.session_state["question_text"] = question
     st.session_state["ask_example"] = True
+
+
+def display_examples():
+    with st.container(key="examples"):
+        st.html('<h2 class="rag-panel-title">Example questions</h2>')
+        with (ROOT / "eval" / "questions.jsonl").open(encoding="utf-8") as questions:
+            for case in map(json.loads, questions):
+                question = case["question"]
+                st.button(
+                    question, key=f"example_{case['id']}", on_click=queue_example,
+                    args=(question,), width="stretch",
+                )
 
 
 def activate_source(reference: str, quotes: tuple[str, ...]):
@@ -87,9 +92,15 @@ def display_result(answer, references, previous_question: str | None = None):
         if status == "guidance":
             st.write(answer.draft.message)
             return
-        st.subheader(LABELS[status])
+        st.subheader("Partial results" if status == "insufficient_evidence" and answer.draft.claims else LABELS[status])
         if previous_question:
             st.html(f'<p class="rag-result-meta">Results for {escape(previous_question)}</p>')
+        cited_refs = {ref for claim in answer.draft.claims for ref in claim.evidence_ids}
+        annex_ref = next(
+            (ref for ref, (_, item) in references.items()
+             if item.clause.act_id == "2014/35/EU" and item.clause.clause_id == "Annex II"),
+            None,
+        )
         groups = groupby(answer.draft.claims, key=lambda claim: tuple(sorted(set(claim.evidence_ids))))
         for index, (refs, claims) in enumerate(groups):
             quotes = tuple(claim.text for claim in claims)
@@ -110,6 +121,19 @@ def display_result(answer, references, previous_question: str | None = None):
                     )
                 paragraphs = "".join(f"<p>{escape(quote)}</p>" for quote in quotes)
                 st.html(f'<div class="rag-answer-copy">{paragraphs}</div>')
+                if (
+                    annex_ref is not None and annex_ref not in cited_refs
+                    and any(re.search(r"\bAnnex II\b", quote) for quote in quotes)
+                    and any(
+                        references[ref][1].clause.act_id == "2014/35/EU"
+                        and references[ref][1].clause.clause_id == "Article 1"
+                        for ref in refs
+                    )
+                ):
+                    st.button(
+                        "2014/35/EU Annex II — exclusions", key=f"related_{index}_{annex_ref}",
+                        type="tertiary", on_click=activate_source, args=(annex_ref, ()),
+                    )
         for gap in answer.draft.missing_information:
             if status == "needs_product_info":
                 st.warning(gap)
@@ -235,10 +259,6 @@ with st.container(key="workspace"):
             references = {ref: (number, by_ref[ref]) for number, ref in enumerate(ordered, 1)}
             previous = st.session_state["submitted_question"]
             display_result(answer, references, previous if previous != question else None)
-        if not answer or answer.draft.status == "guidance":
-            with st.container(key="examples"):
-                st.html('<h2 class="rag-panel-title">Example questions</h2>')
-                for index, (label, sample) in enumerate(EXAMPLES):
-                    st.button(label, key=f"example_{index}", on_click=queue_example, args=(sample,), width="stretch")
+        display_examples()
     with evidence_column:
         display_sources(answer, references, st.session_state.pop("source_focus", False))
