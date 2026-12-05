@@ -2,7 +2,13 @@
 
 A local retrieval-augmented generation (RAG) prototype for English questions about selected EU provisions relevant to warehouse automated guided vehicles (AGVs) and autonomous mobile robots (AMRs). The Streamlit interface displays source excerpts or rule-based comparisons alongside citations. The source panel shows the archived provision, its version, and a link to the official publication.
 
-The semester project report covers the design, evaluation, and appendices. Read it in [Markdown](report/semester-project-report.md) or download the [Word document](report/semester-project-report.docx) or [PDF](report/semester-project-report.pdf).
+## Semester project submission
+
+- [PDF report](report/semester-project-report.pdf)
+- [Word report](report/semester-project-report.docx)
+- [Markdown report](report/semester-project-report.md)
+
+The report contains the design, evaluation, and appendices. To run the prototype separately, follow the instructions below. The repository includes the prepared corpus, source snapshots, question sets, and evidence archive.
 
 The prototype supports regulatory research and demonstration. Its corpus and applicability checks cover selected scenarios. Review the cited provision and the product facts before using a result to make a compliance decision.
 
@@ -111,7 +117,6 @@ The 5 December 2026 retest recorded **10/10** English baseline responses meeting
 
 English boundary tests identified limits in assigning product facts to the correct device, interpreting rating ranges and dates, and covering compound questions. A rule-based applicability response can return before the system answers a second part of a question. The corpus is limited to the selected document versions, and the evaluation concerns English inputs.
 
-- [Semester project report](report/semester-project-report.md)
 - [5 December retest report](report/prototype-test-report-2026-12-05.md)
 - [Archived English evaluation evidence and snapshot provenance](report/evidence/README.md)
 - [Verification history](eval/verification.md), including earlier development runs. The evidence archive identifies the retained records used by the report.
